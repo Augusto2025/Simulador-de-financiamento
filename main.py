@@ -6,6 +6,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
+from openpyxl import load_workbook
+from openpyxl.styles import Alignment
 
 def resource_path(relative_path):
     base_path = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +47,8 @@ if not verificar_ativacao():
 # --- VARIÁVEIS GLOBAIS ---
 saldo_devedor_base = 0.0
 saldo_inicial_backup = 0.0 
+valor_anual_30 = 0.0
+calcular_com_anuais = False
 dados_pdf = {}
 
 root = tk.Tk()
@@ -71,6 +75,9 @@ def formatar_moeda(event):
     entry.delete(0, tk.END)
     entry.insert(0, valor_formatado)
 
+def formatar_float_para_moeda(valor):
+    return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
 def converter_para_float(texto):
     limpo = re.sub(r'[R$\s.]', '', texto).replace(',', '.')
     return float(limpo) if limpo else 0.0
@@ -79,10 +86,16 @@ def limpar_campos(lista_campos):
     for campo in lista_campos:
         campo.delete(0, tk.END)
 
+def preencher_parcela_base():
+    e_m_valor.delete(0, tk.END)
+    e_m_valor.insert(0, formatar_float_para_moeda(saldo_devedor_base))
+
 def reset_geral():
-    global saldo_devedor_base, saldo_inicial_backup, dados_pdf
+    global saldo_devedor_base, saldo_inicial_backup, valor_anual_30, calcular_com_anuais, dados_pdf
     saldo_devedor_base = 0.0
     saldo_inicial_backup = 0.0
+    valor_anual_30 = 0.0
+    calcular_com_anuais = False
     dados_pdf = {}
     limpar_campos([e_cliente, e_desc, e_valor_imovel, e_entrada, 
                     e_cap_meses, e_cap_juros,
@@ -103,6 +116,21 @@ def reset_geral():
     frame_final_btns.pack_forget()
     canvas.yview_moveto(0.0)
 
+def verificar_anuais():
+    global saldo_devedor_base, valor_anual_30, calcular_com_anuais
+    quer_anuais = messagebox.askyesno("Anuais", "Deseja calcular com anuais?")
+    if quer_anuais:
+        calcular_com_anuais = True
+        valor_venda = dados_pdf.get('total', 0.0)
+        valor_anual_30 = valor_venda * 0.30
+        saldo_devedor_base = saldo_devedor_base - valor_anual_30
+        dados_pdf['anual_30'] = valor_anual_30
+        lbl_saldo_res.config(text=f"SALDO APÓS ANUAIS (30%): R$ {saldo_devedor_base:,.2f}", fg="#e67e22")
+    else:
+        calcular_com_anuais = False
+        valor_anual_30 = 0.0
+        dados_pdf.pop('anual_30', None)
+
 def etapa_1_entrada():
     global saldo_devedor_base, saldo_inicial_backup
     try:
@@ -116,10 +144,12 @@ def etapa_1_entrada():
         btn_calc_1.config(text="✓ DADOS VALIDADOS", state="disabled")
         
         pergunta = messagebox.askyesno("Valor Futuro", "Deseja calcular o Valor Futuro (capitalização) antes de prosseguir?")
+        verificar_anuais()
         if pergunta:
             frame_cap.pack(fill="x", pady=10)
             canvas.yview_moveto(0.2)
         else:
+            preencher_parcela_base()
             frame_mensal.pack(fill="x", pady=10)
             canvas.yview_moveto(0.3)
     except: messagebox.showerror("Erro", "Valores inválidos.")
@@ -136,6 +166,7 @@ def etapa_capitalizacao():
         
         dados_pdf.update({'cap_n': n, 'cap_j': i*100, 'cap_total': valor_futuro, 'is_vf': True})
         btn_calc_cap.config(text="✓ VALOR FUTURO CALCULADO", state="disabled")
+        preencher_parcela_base()
         frame_mensal.pack(fill="x", pady=10)
         canvas.yview_moveto(0.5)
     except: messagebox.showerror("Erro", "Dados de capitalização inválidos.")
@@ -172,12 +203,17 @@ def etapa_2_mensal():
         btn_calc_2.config(text="✓ MENSAL CALCULADO", state="disabled")
         
         falta = round(saldo_devedor_base - p_base, 2)
-        if falta <= 0.05:
-             finalizar_fluxo()
-        else:
-            valor_sugerido = f"R$ {falta:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        if calcular_com_anuais:
             e_a_valor.delete(0, tk.END)
-            e_a_valor.insert(0, valor_sugerido)
+            e_a_valor.insert(0, formatar_float_para_moeda(valor_anual_30))
+            frame_anual.pack(fill="x", pady=10)
+            root.update_idletasks()
+            canvas.yview_moveto(0.8)
+        elif falta <= 0.05:
+            finalizar_fluxo()
+        else:
+            e_a_valor.delete(0, tk.END)
+            e_a_valor.insert(0, formatar_float_para_moeda(falta))
             frame_anual.pack(fill="x", pady=10)
             root.update_idletasks()
             canvas.yview_moveto(0.8)
@@ -190,7 +226,7 @@ def etapa_3_anual():
         m_abatido = dados_pdf.get('m_abatido', 0)
         saldo_restante = round(saldo_devedor_base - m_abatido, 2)
 
-        if p_base_a > (saldo_restante + 0.05):
+        if not calcular_com_anuais and p_base_a > (saldo_restante + 0.05):
             messagebox.showwarning("Valor Excedido", f"O Valor Anual não pode ser maior que o saldo restante (R$ {saldo_restante:,.2f})!")
             return
 
@@ -220,8 +256,11 @@ def etapa_3_anual():
         messagebox.showerror("Erro", f"Erro no cálculo anual: {e}")
 
 def voltar_etapa_cap():
-    global saldo_devedor_base
+    global saldo_devedor_base, valor_anual_30, calcular_com_anuais
     saldo_devedor_base = saldo_inicial_backup 
+    valor_anual_30 = 0.0
+    calcular_com_anuais = False
+    dados_pdf.pop('anual_30', None)
     lbl_saldo_res.config(text=f"SALDO INICIAL: R$ {saldo_devedor_base:,.2f}", fg="#e67e22")
     limpar_campos([e_cap_meses, e_cap_juros])
     lbl_res_cap.config(text="")
@@ -290,10 +329,6 @@ def gerar_pdf():
     elements.append(t)
     doc.build(elements)
     messagebox.showinfo("Sucesso", "PDF Gerado!")
-
-import pandas as pd
-from openpyxl import load_workbook
-from openpyxl.styles import Alignment
 
 def gerar_excel():
     path = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")])
