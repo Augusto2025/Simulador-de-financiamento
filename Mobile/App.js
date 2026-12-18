@@ -81,6 +81,7 @@ export default function App() {
   const voltarEtapa = () => {
     Keyboard.dismiss();
     if (etapa === 2) {
+      // 2 → 1: restaura saldo base (após anuais, antes de capitalizar)
       setDados(prev => ({ ...prev, capMeses: '', capJuros: '' }));
       setCalculos(prev => ({
         ...prev,
@@ -88,19 +89,38 @@ export default function App() {
         saldoDevedor: prev.saldoInicial - (prev.calcularComAnuais ? prev.valorAnual30 : 0)
       }));
       setEtapa(1);
-    } 
+    }
     else if (etapa === 3) {
+      // 3 → 2: restaura saldo APÓS ANUAIS (antes de capitalizar), limpa capitalização
       setDados(prev => ({ ...prev, mValorBase: '', mQtd: '', mJuros: '' }));
-      setCalculos(prev => ({ ...prev, parcelaMensal: 0 }));
-      setEtapa(calculos.valorFuturo > 0 ? 2 : 1);
-    } 
+      setCalculos(prev => ({
+        ...prev,
+        parcelaMensal: 0,
+        valorFuturo: 0,
+        saldoDevedor: prev.saldoInicial - (prev.calcularComAnuais ? prev.valorAnual30 : 0)
+      }));
+      setEtapa(2);
+    }
     else if (etapa === 4) {
+      // 4 → 3: restaura saldo CAPITALIZADO (valorFuturo), limpa anuais
       setDados(prev => ({ ...prev, aValorBase: '', aQtd: '', aJuros: '' }));
-      setCalculos(prev => ({ ...prev, parcelaAnual: 0 }));
+      setCalculos(prev => ({
+        ...prev,
+        parcelaAnual: 0,
+        saldoDevedor: prev.valorFuturo > 0 ? prev.valorFuturo : prev.saldoInicial - (prev.calcularComAnuais ? prev.valorAnual30 : 0)
+      }));
       setEtapa(3);
     }
     else if (etapa === 5) {
-      setEtapa(calculos.parcelaAnual > 0 ? 4 : 3);
+      // 5 → 4 ou 3: restaura igual ao 4→3
+      const temAnuais = calculos.parcelaAnual > 0;
+      setEtapa(temAnuais ? 4 : 3);
+      if (temAnuais) {
+        setCalculos(prev => ({
+          ...prev,
+          saldoDevedor: prev.valorFuturo > 0 ? prev.valorFuturo : prev.saldoInicial - (prev.calcularComAnuais ? prev.valorAnual30 : 0)
+        }));
+      }
     }
   };
 
@@ -157,6 +177,8 @@ export default function App() {
     Keyboard.dismiss();
     const n = parseInt(dados.capMeses) || 0;
     const i = parseFloat(dados.capJuros.replace(',', '.')) / 100 || 0;
+    if (n <= 0) return Alert.alert("Erro", "Informe Meses (superior a 0).");
+    if (i <= 0) return Alert.alert("Erro", "Informe Taxa de Juros % (superior a 0).");
     const vf = calculos.saldoDevedor * Math.pow((1 + i), n);
     setCalculos(prev => ({ ...prev, valorFuturo: vf, saldoDevedor: vf }));
     setDados(prev => ({ ...prev, mValorBase: formatarCentavosInput(vf) }));
@@ -166,20 +188,29 @@ export default function App() {
   const calcularMensal = () => {
     Keyboard.dismiss();
     const pBase = converterParaFloat(dados.mValorBase);
+    const n = parseInt(dados.mQtd) || 0;
+    const i = parseFloat(dados.mJuros.replace(',', '.')) / 100 || 0;
+
+    if (pBase <= 0) return Alert.alert("Erro", "Informe Valor Base Mensal (superior a 0).");
+    if (n <= 0) return Alert.alert("Erro", "Informe Quantidade de Meses (superior a 0).");
+    if (i <= 0) return Alert.alert("Erro", "Informe Taxa Juros % (superior a 0).");
     if (pBase > (calculos.saldoDevedor + 0.01)) {
       return Alert.alert("Valor Inválido", "O Valor Base Mensal não pode ser maior que o Saldo Devedor.");
     }
-    const n = parseInt(dados.mQtd) || 0;
-    const i = parseFloat(dados.mJuros.replace(',', '.')) / 100 || 0;
+
     let parcela = n > 0 ? (i > 0 ? pBase * (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : pBase / n) : 0;
-    setCalculos(prev => ({ ...prev, parcelaMensal: parcela }));
-    
+    setCalculos(prev => ({
+      ...prev,
+      parcelaMensal: parcela,
+      parcelaAnual: 0,
+    }));
+
     const falta = calculos.saldoDevedor - pBase;
     if (calculos.calcularComAnuais) {
       setDados(prev => ({ ...prev, aValorBase: formatarCentavosInput(calculos.valorAnual30) }));
       setEtapa(4);
-    } else if (falta <= 0.001) { 
-      setEtapa(5); 
+    } else if (falta <= 0.001) {
+      setEtapa(5);
     } else {
       setDados(prev => ({ ...prev, aValorBase: formatarCentavosInput(falta) }));
       setEtapa(4);
@@ -189,14 +220,23 @@ export default function App() {
   const calcularAnual = () => {
     Keyboard.dismiss();
     const pBaseA = converterParaFloat(dados.aValorBase);
+    const n = parseInt(dados.aQtd) || 0;
+    const i = parseFloat(dados.aJuros.replace(',', '.')) / 100 || 0;
+
+    if (pBaseA <= 0) return Alert.alert("Erro", "Informe Valor Base Anual (superior a 0).");
+    if (n <= 0) return Alert.alert("Erro", "Informe Quantidade de Anuais (superior a 0).");
+    if (i <= 0) return Alert.alert("Erro", "Informe Taxa Juros % (superior a 0).");
+
     const saldoRestante = calculos.saldoDevedor - converterParaFloat(dados.mValorBase);
     if (!calculos.calcularComAnuais && pBaseA > (saldoRestante + 0.05)) {
       return Alert.alert("Valor Inválido", "O Valor Base Anual excede o saldo restante.");
     }
-    const n = parseInt(dados.aQtd) || 0;
-    const i = parseFloat(dados.aJuros.replace(',', '.')) / 100 || 0;
+
     let parcela = n > 0 ? (i > 0 ? pBaseA * (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : pBaseA / n) : 0;
-    setCalculos(prev => ({ ...prev, parcelaAnual: parcela }));
+    setCalculos(prev => ({
+      ...prev,
+      parcelaAnual: parcela,
+    }));
     setEtapa(5);
   };
 
@@ -258,7 +298,7 @@ export default function App() {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior="padding"
         keyboardVerticalOffset={Platform.OS === "ios" ? 20 : 0}
         style={styles.flexFull}
       >
